@@ -151,7 +151,9 @@ def get_credstash_data(region, table):
   return final_dict
 
 
-# Describe all the namespaces in Kubernetes and return them as list
+# Describe all the namespaces in Kubernetes and return them as list.
+# Raises on error: an empty namespace list must never be mistaken for
+# "no namespaces to sync" (that silently skips the whole secret sync).
 def describe_all_ns():
   ns_list = []
   try:
@@ -161,7 +163,7 @@ def describe_all_ns():
       ns_list.append(item.metadata.name)
   except ApiException as e:
     print("Helper:Exception when calling CoreV1Api -> list_namespace: %s\n" % e)
-    statusFile("Fail")
+    raise
   return ns_list
 
 
@@ -225,9 +227,11 @@ def initSecretObject(ns, secret_name, secret_data):
   return secret
 
 
-# Update the secrets in k8s cluster
+# Update the secrets in k8s cluster.
+# Returns the number of secrets that failed to be created or updated.
 def addUpdateK8sSecret(dictObj):
   PROMETHEUS_METRICS['key_synced_status'].set(0)
+  failed_updates = 0
   for ns, val_ns in dictObj.items():
     for secret, val_secret in val_ns.items():
       k8s_dict_type = ""
@@ -253,7 +257,8 @@ def addUpdateK8sSecret(dictObj):
             print("Helper:Exception when calling CoreV1Api -> replace_namespaced_secret: %s\n" % e)
             print("Helper:Possible chance for the partial secret update !!!")
             PROMETHEUS_METRICS['key_synced_status'].inc()
-            statusFile("Fail")            
+            statusFile("Fail")
+            failed_updates += 1
         else:
           if k8s_dict_type != "Opaque" and VERBOSE:
             print("Helper:Cluster:{} : Skipping updating {} secret of type {} in {} namespace.".format(CLUSTER_NAME, secret, k8s_dict_type, ns))
@@ -273,6 +278,8 @@ def addUpdateK8sSecret(dictObj):
           print("Helper:Possible chance for the partial secret update !!!")
           PROMETHEUS_METRICS['key_synced_status'].inc()
           statusFile("Fail")
+          failed_updates += 1
+  return failed_updates
 
 
 # Init to start the syncing of secrets
@@ -307,11 +314,16 @@ def syncSecretFromDDB(updating_secrets = UPDATING_SECRETS):
     print("Helper:Syincing in following Namespace:", actualNsList)
   finalDictToProcess = getFinalDictionary(ddb_data, actualNsList)
   try:
-    addUpdateK8sSecret(finalDictToProcess)
+    failed_updates = addUpdateK8sSecret(finalDictToProcess)
   except Exception as e:
     print("Helper:Exception in updating secrets to k8s. %s\n" % e)
     PROMETHEUS_METRICS['key_synced_status'].inc()
     statusFile("Fail")
     raise Exception
+  if failed_updates == 0:
+    # A fully successful sync clears any Fail state written by an earlier
+    # sync, so a transient error does not leave the controller marked
+    # unhealthy until the pod restarts (probes grep this file).
+    statusFile()
   print("Helper:Completed the syncing of Secrets.")
 

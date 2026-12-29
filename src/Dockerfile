@@ -25,7 +25,7 @@ ENV PYTHONWARNINGS=ignore
 # SBB autofix (T2): run as a non-root user (home /home/appuser); files added above stay root-owned
 # SBB autofix (T2): the WORKDIR and the paths the app writes at start are owned by that user (non-recursive)
 RUN addgroup -S -g 10001 appuser && adduser -S -D -u 10001 -G appuser -s /sbin/nologin appuser \
-    && mkdir -p /app && chown 10001:10001 /app
+    && mkdir -p /app /app/prom && chown 10001:10001 /app /app/prom /app/prom/status
 USER 10001:10001
 # Setup our entrypoint command to run on docker run
 CMD [ "python", "-u", "./main.py" ]
